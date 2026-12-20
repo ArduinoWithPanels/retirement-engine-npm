@@ -1,18 +1,31 @@
 # Retirement Modeling Engine
 
-A FastAPI + NumPy retirement cash-flow, progressive tax/RMD, Monte Carlo, and optimization engine with a lightweight Tailwind / Alpine.js / Chart.js web interface.
+A Node.js, Express, and TypeScript retirement cash-flow, progressive tax/RMD, Monte Carlo, and optimization engine with an integrated Tailwind CSS / Alpine.js / Chart.js web interface served on a single port (`3000`).
 
-![Retirement Modeling Engine API Architecture](docs/api-architecture.svg)
+## Architecture Overview
+
+- **Backend (`server.ts` & `server/`):** Express 4 API server written in TypeScript (`server.ts`) hosting the simulation, optimization, tax strategy, and prompt export engines under `/api/v1/*`.
+- **Frontend (`index.html` & `public/app.js`):** Single-page UI built with Tailwind CSS, Alpine.js, and Chart.js (copied from `public/` into `dist/` during `vite build`).
+- **Build & Runtime:**
+  - **Development:** `tsx server.ts` mounts Vite middleware (`vite.middlewares`) and serves both the UI and API on `http://localhost:3000`.
+  - **Production (Docker):** Multi-stage `node:22-alpine` build compiles the frontend via `vite build` into `dist/`, bundles `server.ts` into `server.js` via `esbuild`, and serves static assets and API routes as the non-root `node` user.
+
+---
 
 ## Features
 
-- **Deterministic Cash-Flow Engine** — Year-by-year projection with ordered withdrawals (`Taxable → Tax-Deferred → Tax-Free`), fixed-point tax deduction, surplus reinvestment, per-account contribution growth, and optional bracket-filling Roth conversions.
-- **Progressive Tax & RMD Engine** — Date-resolved 2026 federal ordinary & stacked capital gains brackets, IRS provisional Social Security taxation, NIIT (3.8%), state tax & cost-of-living schedules, SECURE 2.0 RMDs (IRS Uniform Lifetime Table), and Qualified Charitable Distributions (QCDs).
+- **Deterministic Cash-Flow Engine** — Year-by-year projection with configurable withdrawal orders (`taxable`, `tax_deferred`, `tax_free`), fixed-point tax deduction, surplus reinvestment, per-account contribution growth, and optional bracket-filling Roth conversions.
+- **Progressive Tax & RMD Engine** — Date-resolved 2026 federal ordinary & stacked capital gains brackets, IRS provisional Social Security taxation, NIIT (3.8%), state tax & cost-of-living schedules, SECURE 2.0 RMDs (IRS Uniform Lifetime Table), IRMAA tier-1 threshold checks, and Qualified Charitable Distributions (QCDs).
 - **Adjustable Spending Phases** — Optional **Go-Go**, **Slow-Go**, and **No-Go** retirement phases with per-phase age ranges, spending multipliers or explicit annual budget overrides, intra-phase real drift, and healthcare/LTC buffers.
-- **Monte Carlo Simulation** — Vectorized stochastic projections with inflation volatility, optional balance-weighted `account_allocations`, percentile trajectories (P10/P25/P50/P75/P90), survival rates, and principal preservation tracking.
+- **Monte Carlo Simulation** — Stochastic projections with inflation volatility, optional balance-weighted `account_allocations`, percentile trajectories (P10/P25/P50/P75/P90), survival rates, and principal preservation tracking.
 - **Optimizers**
-  - **Max Sustainable Spending:** Binary search over `annual_living_expenses` to meet a target principal preservation confidence level.
-  - **Roth Conversions:** Sweeps candidate bracket ceilings prior to RMD start age to maximize after-tax wealth under SECURE Act 10-year beneficiary rules.
+  - **Max Sustainable Spending:** Binary search over `annual_living_expenses` to meet a target confidence level for either `preserve_principal` or `avoid_ruin`.
+  - **Roth Conversions:** Sweeps candidate bracket ceilings prior to RMD start age to maximize after-tax heir wealth under SECURE Act 10-year beneficiary rules.
+- **Tax Strategies Comparison** — Evaluates and compares 10 strategies across withdrawal order, Roth conversion bracket-filling, and advanced tactics:
+  - *Baseline:* Conventional Order
+  - *Withdrawal Order:* Tax-Deferred First, Pro-Rata Blended
+  - *Roth Conversion:* Fill Std. Deduction (0%), Bracket Fill 12% / 22% / 24%
+  - *Advanced:* IRMAA-Aware Roth Fill, QCD Offset, and optional Delay SS to 70 + 22% Fill
 - **AI Prompt Export** — Builds a token-estimated, optionally anonymized CFP analysis prompt from exact simulation outputs across four focus modes (`general_audit`, `roth_conversion`, `ss_claiming`, `legacy_tax`).
 
 ---
@@ -28,9 +41,8 @@ docker compose up --build
 ```
 
 Services started:
-- **Web UI:** http://localhost:3000 (Nginx serving `./frontend`)
-- **API:** http://localhost:8000 (FastAPI with `--reload` mounted to `./app`)
-- **Interactive API Docs (Swagger):** http://localhost:8000/docs
+- **Web UI & API:** http://localhost:3000
+- **Health Check:** http://localhost:3000/api/v1/health
 
 To stop:
 
@@ -38,24 +50,51 @@ To stop:
 docker compose down
 ```
 
+Or build and run directly with Docker:
+
+```bash
+docker build -t retirement-modeler .
+docker run --rm -p 3000:3000 retirement-modeler
+```
+
 ### Option 2: Run Locally Without Docker
 
-Requires Python 3.12+.
+Requires Node.js 22+ and npm.
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate        # Git Bash / macOS / Linux
-# .venv\Scripts\Activate.ps1     # Windows PowerShell
-
-pip install -r requirements.txt
-uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+npm install
+npm run dev
 ```
 
-Serve the static UI in another terminal (or open `frontend/index.html` via a local server):
+Open http://localhost:3000.
+
+Other useful scripts:
 
 ```bash
-python -m http.server 3000 --directory frontend
+npm run build   # Builds frontend assets into ./dist
+npm run lint    # Type-checks with tsc --noEmit
+npm run clean   # Removes ./dist and ./server.js
 ```
+
+To run the production server locally outside Docker:
+
+```bash
+npm run build
+npx esbuild server.ts --bundle --platform=node --format=esm --packages=external --outfile=server.js
+NODE_ENV=production node server.js
+```
+
+### Environment Variables
+
+See `.env.example`:
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `PORT` | `3000` | Port the Express server listens on (`0.0.0.0`) |
+| `APP_URL` | `http://localhost:3000` (in Compose) | Hosted application URL |
+| `GEMINI_API_KEY` | *(empty)* | Optional API key placeholder from `.env.example` |
+
+Docker Compose automatically reads values from a local `.env` file when present and falls back to defaults otherwise.
 
 ---
 
@@ -69,30 +108,29 @@ python -m http.server 3000 --directory frontend
    - **Spending Phases:** Toggle **Enable** to activate Go-Go, Slow-Go, and No-Go age bands with multipliers, real drift rates, and annual healthcare buffers.
    - **Accounts:** Add/edit `taxable`, `tax_deferred`, or `tax_free` accounts, starting balances, annual contributions, and annual contribution growth rates.
    - **Income Streams:** Add Social Security streams (PIA, FRA, claim age) and pensions (monthly benefit, start age, COLA).
-   - **Tax & State Schedules:** Set filing status, birth year, taxable gain ratio, and date-effective state tax / cost-of-living schedules (e.g., relocating from CO to TX in a future year).
+   - **Tax & State Schedules:** Set filing status, birth year, taxable gain ratio, and date-effective state tax / cost-of-living schedules.
 3. Click **Run Simulation** to refresh charts and summary metrics across the **Monte Carlo** and **Deterministic** tabs.
-4. Use the **Optimizers** tab to:
-   - Solve for maximum sustainable annual spending at a chosen confidence level (and click **Apply to Scenario** to update inputs).
-   - Sweep annual Roth conversion bracket ceilings and compare lifetime owner taxes, heir taxes, and net heir wealth.
-5. Click **AI Prompt** to generate a structured review prompt (toggle label anonymization, choose a focus area, or add a custom question) and copy it to your clipboard.
-6. Use **Export JSON** / **Import JSON** to save and reload scenarios locally.
+4. Use the **Optimizers** tab to solve for maximum sustainable spending (and click **Apply to Scenario**) or sweep Roth conversion bracket ceilings.
+5. Use the **Tax Strategies** tab to compare withdrawal order, Roth conversion, IRMAA-aware, QCD, and Social Security delay strategies side by side.
+6. Click **AI Prompt** to generate a structured review prompt (toggle label anonymization, choose a focus area, or add a custom question) and copy it to your clipboard.
+7. Use **Export JSON** / **Import JSON** to save and reload scenarios locally.
 
 ### Quick API Usage
 
 Fetch the starter scenario template and run a deterministic simulation:
 
 ```bash
-curl -s http://localhost:8000/api/v1/scenarios/template > scenario.json
+curl -s http://localhost:3000/api/v1/scenarios/template > scenario.json
 
-curl -s -X POST http://localhost:8000/api/v1/simulate/deterministic \
+curl -s -X POST http://localhost:3000/api/v1/simulate/deterministic \
   -H "Content-Type: application/json" \
-  -d @scenario.json | python -m json.tool | head -n 40
+  -d @scenario.json
 ```
 
 Check API health:
 
 ```bash
-curl http://localhost:8000/api/v1/health
+curl http://localhost:3000/api/v1/health
 ```
 
 ---
@@ -107,6 +145,7 @@ curl http://localhost:8000/api/v1/health
 | `POST` | `/api/v1/simulate/montecarlo` | Stochastic portfolio percentile trajectory & success rates |
 | `POST` | `/api/v1/optimize/max-income` | Binary search for max sustainable annual living expenses |
 | `POST` | `/api/v1/optimize/roth-conversions` | Bracket-filling Roth conversion sweep for after-tax heir wealth |
+| `POST` | `/api/v1/optimize/tax-strategies` | Multi-strategy comparison across withdrawal, Roth, IRMAA, QCD, and SS delay |
 | `POST` | `/api/v1/export/ai-prompt` | Formatted CFP review prompt with estimated token count |
 
 > **Note:** When **Spending Phases** are enabled, `max-income` defaults to `scale_phase_overrides: true` so any phase with an explicit `annual_budget_override` scales proportionally with `annual_living_expenses`. Set `objective` to `preserve_principal` (default, ending balance ≥ retirement balance) or `avoid_ruin` (never hits `$0`).
@@ -116,31 +155,30 @@ curl http://localhost:8000/api/v1/health
 ## Project Structure
 
 ```text
-retirement-engine/
-├── app/
-│   ├── main.py                 # FastAPI app, CORS, router registration
-│   ├── api/
-│   │   ├── v1.py               # Health, template, deterministic & Monte Carlo routes
-│   │   ├── optimize.py         # Max-income & Roth conversion routes
-│   │   └── export.py           # AI prompt builder route
-│   ├── engine/
-│   │   ├── deterministic.py    # Cash-flow, fixed-point tax, RMD, Roth conversion engine
-│   │   ├── montecarlo.py       # Vectorized Monte Carlo simulation engine
-│   │   ├── optimizer.py        # Max-income bisection & Roth conversion sweep
-│   │   ├── spending.py         # Go-Go / Slow-Go / No-Go expense resolver
-│   │   └── taxes.py            # Federal/state schedules, SS tax, NIIT, RMDs
-│   └── schemas/
-│       ├── simulation.py       # Accounts, income streams, request/response models
-│       ├── spending.py         # Spending phase config models
-│       ├── tax.py              # Tax brackets, state configs, RMD rules
-│       ├── montecarlo.py       # Asset assumptions, correlations, fan-chart output
-│       └── optimization.py     # Optimizer request/response models
-├── docs/
-│   └── api-architecture.svg    # API frame & module architecture diagram
-├── frontend/
-│   ├── index.html              # Tailwind + Alpine.js UI
-│   └── app.js                  # State management, API client, Chart.js rendering
-├── docker-compose.yml
-├── Dockerfile
-└── requirements.txt
+.
+├── server.ts                    # Express server, API routes, Vite dev middleware / static serving
+├── server/
+│   ├── types.ts                 # Shared TypeScript interfaces, defaults, and normalizers
+│   └── engine/
+│       ├── deterministic.ts     # Cash-flow, fixed-point tax, RMD, Roth conversion engine
+│       ├── montecarlo.ts        # Stochastic Monte Carlo simulation engine
+│       ├── optimizer.ts         # Max-income bisection & Roth conversion sweep
+│       ├── spending.ts          # Go-Go / Slow-Go / No-Go expense resolver
+│       ├── taxStrategies.ts     # Multi-strategy tax evaluator & comparison engine
+│       ├── taxes.ts             # Federal/state schedules, SS tax, NIIT, IRMAA, RMDs
+│       └── export.ts            # CFP AI prompt builder & token estimator
+├── index.html                   # Tailwind CSS + Alpine.js UI shell
+├── public/
+│   └── app.js                   # Frontend state, API client, and Chart.js rendering
+├── src/                         # Vite starter React entry files (unused by main UI)
+│   ├── App.tsx
+│   ├── index.css
+│   └── main.tsx
+├── Dockerfile                   # Multi-stage Node 22 Alpine production image
+├── docker-compose.yml           # Single-service Compose configuration (port 3000)
+├── .dockerignore
+├── .env.example
+├── package.json
+├── tsconfig.json
+└── vite.config.ts
 ```

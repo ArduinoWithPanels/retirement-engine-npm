@@ -257,7 +257,7 @@ export function evaluateTaxStrategies(req: TaxStrategiesRequest): TaxStrategiesR
       if (p.age >= 63) {
         const cliff = getIrmaaTier1Threshold(
           p.calendar_year,
-          baseSim.tax_config.filing_status,
+          p.filing_status ?? baseSim.tax_config.filing_status,
           baseSim.parameters.inflation_rate,
           baseSim.parameters.base_calendar_year
         );

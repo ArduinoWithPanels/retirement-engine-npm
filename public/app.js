@@ -54,6 +54,35 @@ function normalizeScenario(loaded) {
   }
   if (!Array.isArray(loaded.income_streams)) {
     loaded.income_streams = [];
+  } else {
+    loaded.income_streams.forEach((s) => {
+      if (
+        s.type === "pension" &&
+        (s.survivor_benefit_pct === undefined || s.survivor_benefit_pct === null)
+      ) {
+        s.survivor_benefit_pct = 0.5;
+      }
+    });
+  }
+  if (!loaded.tax_config) loaded.tax_config = {};
+  if (loaded.tax_config.switch_to_single_on_spouse_death === undefined) {
+    loaded.tax_config.switch_to_single_on_spouse_death = true;
+  }
+  if (loaded.tax_config.widows_penalty_enabled === undefined) {
+    loaded.tax_config.widows_penalty_enabled = false;
+  }
+  if (
+    loaded.tax_config.spouse_death_age === undefined ||
+    loaded.tax_config.spouse_death_age === null ||
+    loaded.tax_config.spouse_death_age === ""
+  ) {
+    loaded.tax_config.spouse_death_age = 80;
+  }
+  if (
+    loaded.tax_config.survivor_expense_multiplier === undefined ||
+    loaded.tax_config.survivor_expense_multiplier === null
+  ) {
+    loaded.tax_config.survivor_expense_multiplier = 0.8;
   }
   return loaded;
 }
@@ -82,6 +111,10 @@ function retirementApp() {
       tax_config: {
         filing_status: "married_filing_jointly",
         birth_year: 1976,
+        switch_to_single_on_spouse_death: true,
+        widows_penalty_enabled: false,
+        spouse_death_age: 80,
+        survivor_expense_multiplier: 0.8,
         ss_taxation_mode: "current_law",
         taxable_account_gain_ratio: 0.5,
         state_schedules: [],
@@ -608,6 +641,21 @@ function retirementApp() {
         deduction_eligible_age: 65,
         cost_of_living_multiplier: 0.92,
       });
+    },
+
+    widowsPenaltyActiveLabel() {
+      const tc = this.scenario?.tax_config;
+      if (
+        !tc ||
+        !tc.widows_penalty_enabled ||
+        tc.filing_status !== "married_filing_jointly" ||
+        tc.spouse_death_age === null ||
+        tc.spouse_death_age === undefined ||
+        tc.spouse_death_age === ""
+      ) {
+        return null;
+      }
+      return `Widow's Penalty @ Age ${Number(tc.spouse_death_age)}`;
     },
 
     peakMarginalBracket() {

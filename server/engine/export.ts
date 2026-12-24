@@ -61,7 +61,7 @@ export function generateAiPrompt(req: PromptExportRequest): PromptExportResponse
       return `- ${name}: PIA ${fmtUsd(s.pia_monthly)}/mo, claiming age ${s.claim_age} (COLA: ${colaStr})`;
     }
     if (s.type === 'pension') {
-      return `- ${name}: ${fmtUsd(s.monthly_benefit)}/mo starting age ${s.start_age} (COLA: ${fmtPct(s.cola_rate, 1)})`;
+      return `- ${name}: ${fmtUsd(s.monthly_benefit)}/mo starting age ${s.start_age} (COLA: ${fmtPct(s.cola_rate, 1)}, Survivor: ${fmtPct(s.survivor_benefit_pct ?? 0.5, 0)})`;
     }
     return `- ${name}: configured stream`;
   });
@@ -91,8 +91,26 @@ export function generateAiPrompt(req: PromptExportRequest): PromptExportResponse
     }
   }
 
+  const tc = sim.tax_config;
+  const spouseDeathAge =
+    tc.widows_penalty_enabled === true &&
+    tc.filing_status === 'married_filing_jointly' &&
+    tc.spouse_death_age !== null &&
+    tc.spouse_death_age !== undefined
+      ? tc.spouse_death_age
+      : null;
+  const wpActive = spouseDeathAge !== null;
+
+  const wpSummaryLine = wpActive
+    ? `\n- Widow's Penalty: ENABLED (Spouse death at primary age ${spouseDeathAge}; age ${spouseDeathAge + 1}+ switches ${
+        tc.switch_to_single_on_spouse_death ? 'MFJ → Single' : 'stays MFJ'
+      }, keeps higher SS check, applies pension survivor %, ${fmtPct(tc.survivor_expense_multiplier ?? 0.8, 0)} spending)`
+    : '';
+
   const milestoneRows = [
-    'Age | Phase | Living Exp | Guaranteed Inc | RMD | Gross W/D | AGI | Taxes | Ending Portfolio',
+    wpActive
+      ? 'Age | Filing | Phase | Living Exp | Guaranteed Inc | RMD | Gross W/D | AGI | Taxes | Ending Portfolio'
+      : 'Age | Phase | Living Exp | Guaranteed Inc | RMD | Gross W/D | AGI | Taxes | Ending Portfolio',
   ];
   for (const row of result.projections) {
     if (
@@ -100,13 +118,23 @@ export function generateAiPrompt(req: PromptExportRequest): PromptExportResponse
       row.age === p.retirement_age ||
       row.age === rmdAge ||
       row.age === p.end_age ||
+      (wpActive && (row.age === spouseDeathAge || row.age === spouseDeathAge + 1)) ||
       row.age % 5 === 0
     ) {
-      milestoneRows.push(
-        `${row.age} | ${row.spending_phase} | ${fmtUsd(row.living_expenses)} | ${fmtUsd(row.guaranteed_income)} | ` +
-          `${fmtUsd(row.rmd_required)} | ${fmtUsd(row.portfolio_withdrawal_gross)} | ` +
-          `${fmtUsd(row.agi)} | ${fmtUsd(row.taxes_paid)} | ${fmtUsd(row.total_portfolio)}`
-      );
+      if (wpActive) {
+        const fsShort = row.filing_status === 'married_filing_jointly' ? 'MFJ' : row.filing_status === 'single' ? 'Single' : 'HoH';
+        milestoneRows.push(
+          `${row.age} | ${fsShort} | ${row.spending_phase} | ${fmtUsd(row.living_expenses)} | ${fmtUsd(row.guaranteed_income)} | ` +
+            `${fmtUsd(row.rmd_required)} | ${fmtUsd(row.portfolio_withdrawal_gross)} | ` +
+            `${fmtUsd(row.agi)} | ${fmtUsd(row.taxes_paid)} | ${fmtUsd(row.total_portfolio)}`
+        );
+      } else {
+        milestoneRows.push(
+          `${row.age} | ${row.spending_phase} | ${fmtUsd(row.living_expenses)} | ${fmtUsd(row.guaranteed_income)} | ` +
+            `${fmtUsd(row.rmd_required)} | ${fmtUsd(row.portfolio_withdrawal_gross)} | ` +
+            `${fmtUsd(row.agi)} | ${fmtUsd(row.taxes_paid)} | ${fmtUsd(row.total_portfolio)}`
+        );
+      }
     }
   }
 
@@ -142,7 +170,7 @@ export function generateAiPrompt(req: PromptExportRequest): PromptExportResponse
 
 ### 1. Core Assumptions & Tax Profile
 - Current Age: ${p.current_age} | Target Retirement Age: ${p.retirement_age} | Plan End Age: ${p.end_age} (Start Year: ${p.base_calendar_year})
-- Filing Status: ${sim.tax_config.filing_status} | RMD Start Age: ${rmdAge}
+- Filing Status: ${sim.tax_config.filing_status} | RMD Start Age: ${rmdAge}${wpSummaryLine}
 ${spendingSummary}
 - Assumed Inflation: ${fmtPct(p.inflation_rate, 2)} | Default Nominal Return: ${fmtPct(p.default_return_rate, 2)}${strategyLine}
 

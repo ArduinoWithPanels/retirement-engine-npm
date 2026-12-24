@@ -5,9 +5,18 @@ import {
   round2,
   round4,
 } from '../types.ts';
-import { computeSocialSecurityBenefit } from './deterministic.ts';
+import {
+  computeSocialSecurityBenefit,
+  selectSurvivorSocialSecurityStreamIndex,
+} from './deterministic.ts';
 import { resolveAnnualLivingExpenses } from './spending.ts';
-import { resolveStateConfig } from './taxes.ts';
+import {
+  applyProgressiveBrackets,
+  calculateTaxableSocialSecurity,
+  getWidowsPenaltyContext,
+  resolveStateConfig,
+  resolveTaxSchedule,
+} from './taxes.ts';
 
 // Mulberry32 fast deterministic PRNG for reproducible Monte Carlo seeds
 function createRng(seed: number | null): () => number {
@@ -159,6 +168,21 @@ export function runMonteCarloSimulation(req: MonteCarloRequest): MonteCarloRespo
           )
         : 0;
 
+    // Widow's penalty context for this age (MFJ stays through year of death; switches after)
+    const wp = getWidowsPenaltyContext(age, taxCfg);
+    const activeSchedule = resolveTaxSchedule(calYear, taxCfg.tax_schedules);
+    const effStatus = wp.effectiveFilingStatus;
+    const ordBrackets = activeSchedule.ordinary_brackets[effStatus];
+    const baseStdDed =
+      activeSchedule.standard_deduction[effStatus] +
+      (age >= 65 ? activeSchedule.age_65_extra_deduction[effStatus] : 0.0);
+    const baseToStartFactor = activeSchedule.index_brackets_to_inflation
+      ? Math.pow(
+          1.0 + params.inflation_rate,
+          Math.max(0, params.base_calendar_year - activeSchedule.base_year)
+        )
+      : 1.0;
+
     // Resolve scalar real spending factor for age
     let unitNominal = 0;
     if (age >= params.retirement_age) {
@@ -170,14 +194,23 @@ export function runMonteCarloSimulation(req: MonteCarloRequest): MonteCarloRespo
         activeState.cost_of_living_multiplier,
         spendingPhases
       );
+      unitNominal *= wp.survivorExpenseMultiplier;
     }
 
-    // Precompute age-invariant fixed income components
+    // Precompute age-invariant fixed income components (keep highest SS & apply pension survivor % in survivor years)
+    const baseInf = Math.pow(1.0 + params.inflation_rate, yearIdx);
+    const survivorSsIdx = wp.isSurvivorYear
+      ? selectSurvivorSocialSecurityStreamIndex(sim.income_streams, age, baseInf)
+      : -1;
     let baseSsCola = 0;
     let baseSsFlat = 0;
     let pensionIncome = 0;
-    for (const stream of sim.income_streams) {
+    for (let i = 0; i < sim.income_streams.length; i++) {
+      const stream = sim.income_streams[i];
       if (stream.type === 'social_security' && age >= stream.claim_age) {
+        if (survivorSsIdx !== -1 && i !== survivorSsIdx) {
+          continue;
+        }
         const baseSs = computeSocialSecurityBenefit(stream, age, 1.0);
         if (stream.cola_adjusted ?? true) {
           baseSsCola += baseSs;
@@ -186,12 +219,15 @@ export function runMonteCarloSimulation(req: MonteCarloRequest): MonteCarloRespo
         }
       } else if (stream.type === 'pension' && age >= stream.start_age) {
         const yrs = age - stream.start_age;
-        pensionIncome += stream.monthly_benefit * 12.0 * Math.pow(1.0 + stream.cola_rate, yrs);
+        let annualPension = stream.monthly_benefit * 12.0 * Math.pow(1.0 + stream.cola_rate, yrs);
+        if (wp.isSurvivorYear) {
+          annualPension *= Math.min(1.0, Math.max(0.0, stream.survivor_benefit_pct ?? 0.5));
+        }
+        pensionIncome += annualPension;
       }
     }
 
     const ssMode = taxCfg.ss_taxation_mode ?? 'current_law';
-    const ssTaxFactor = ssMode === 'exempt' ? 0.0 : 0.85;
     const dedEligible = age >= activeState.deduction_eligible_age;
     const isRetired = age >= params.retirement_age;
     const isRetAge = age === params.retirement_age;
@@ -221,10 +257,25 @@ export function runMonteCarloSimulation(req: MonteCarloRequest): MonteCarloRespo
       const fixedInc = ssInc + pensionIncome;
       const netWithdrawal = Math.max(0.0, expenses - fixedInc);
 
-      const fedTaxableEst = netWithdrawal + pensionIncome + ssInc * ssTaxFactor;
-      let stateBaseEst = netWithdrawal + pensionIncome;
+      const bracketIndex = activeSchedule.index_brackets_to_inflation
+        ? baseToStartFactor * inf
+        : 1.0;
+      const ordinaryExSs = netWithdrawal + pensionIncome;
+      const taxableSs = calculateTaxableSocialSecurity(
+        ssInc,
+        ordinaryExSs,
+        0.0,
+        effStatus,
+        ssMode
+      );
+      const stdDed = baseStdDed * bracketIndex;
+      const fedTaxable = Math.max(0.0, ordinaryExSs + taxableSs - stdDed);
+      const [fedOrdTax] = applyProgressiveBrackets(fedTaxable, ordBrackets, bracketIndex, 0.0);
+      const fedTax = fedOrdTax * activeSchedule.surtax_multiplier;
+
+      let stateBaseEst = ordinaryExSs;
       if (!activeState.exempt_social_security) {
-        stateBaseEst += ssInc * ssTaxFactor;
+        stateBaseEst += taxableSs;
       }
       if (dedEligible) {
         stateBaseEst = Math.max(
@@ -232,7 +283,7 @@ export function runMonteCarloSimulation(req: MonteCarloRequest): MonteCarloRespo
           stateBaseEst - activeState.annual_retirement_income_deduction * inf
         );
       }
-      const tax = fedTaxableEst * 0.12 + stateBaseEst * activeState.effective_rate;
+      const tax = fedTax + stateBaseEst * activeState.effective_rate;
       taxesThisYear[t] = tax;
 
       if (isRetired) {

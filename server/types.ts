@@ -52,6 +52,9 @@ export interface TaxConfiguration {
   birth_year: number;
   spouse_birth_year: number | null;
   switch_to_single_on_spouse_death: boolean;
+  widows_penalty_enabled: boolean;
+  spouse_death_age: number | null;
+  survivor_expense_multiplier: number;
   ss_taxation_mode: SsTaxationMode;
   taxable_account_gain_ratio: number;
   rmd_rules: RMDRules;
@@ -150,6 +153,8 @@ export interface YearlyProjection {
   shortfall: number;
   total_portfolio: number;
   balances_by_treatment: Record<string, number>;
+  filing_status: FilingStatus;
+  is_survivor_year: boolean;
 }
 
 export interface SimulationResponse {
@@ -472,6 +477,15 @@ export function normalizeSimulationRequest(raw: any): SimulationRequest {
       birth_year: Number(tc.birth_year ?? 1976),
       spouse_birth_year: tc.spouse_birth_year ?? null,
       switch_to_single_on_spouse_death: tc.switch_to_single_on_spouse_death ?? true,
+      widows_penalty_enabled: Boolean(tc.widows_penalty_enabled ?? false),
+      spouse_death_age:
+        tc.spouse_death_age === null || tc.spouse_death_age === undefined || tc.spouse_death_age === ''
+          ? null
+          : Number(tc.spouse_death_age),
+      survivor_expense_multiplier: Math.min(
+        2.0,
+        Math.max(0.1, Number.isFinite(Number(tc.survivor_expense_multiplier)) ? Number(tc.survivor_expense_multiplier) : 0.8)
+      ),
       ss_taxation_mode: (tc.ss_taxation_mode ?? 'current_law') as SsTaxationMode,
       taxable_account_gain_ratio: Number(tc.taxable_account_gain_ratio ?? 0.5),
       rmd_rules: defaultRMDRules(tc.rmd_rules),

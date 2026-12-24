@@ -19,9 +19,42 @@ import {
   calculateRmdAmount,
   getIrmaaTier1Threshold,
   getRmdStartAge,
+  getWidowsPenaltyContext,
   resolveStateConfig,
   resolveTaxSchedule,
 } from './taxes.ts';
+
+/**
+ * Returns the index (within `streams`) of the Social Security stream with the
+ * highest projected annual benefit for survivor benefit purposes, or -1 if
+ * fewer than 2 Social Security streams exist.
+ */
+export function selectSurvivorSocialSecurityStreamIndex(
+  streams: IncomeStream[],
+  evalAge: number,
+  inflationFactor: number
+): number {
+  const ssIndices: number[] = [];
+  for (let i = 0; i < streams.length; i++) {
+    if (streams[i].type === 'social_security') {
+      ssIndices.push(i);
+    }
+  }
+  if (ssIndices.length < 2) {
+    return -1;
+  }
+  let bestIdx = ssIndices[0];
+  let bestAmt = -1;
+  for (const idx of ssIndices) {
+    const s = streams[idx] as SocialSecurityStream;
+    const amt = computeSocialSecurityBenefit(s, Math.max(evalAge, s.claim_age), inflationFactor);
+    if (amt > bestAmt) {
+      bestAmt = amt;
+      bestIdx = idx;
+    }
+  }
+  return bestIdx;
+}
 
 export function computeSocialSecurityBenefit(
   stream: SocialSecurityStream,
@@ -421,8 +454,15 @@ export function runDeterministicSimulation(
       }
     }
 
-    // 2. Living expenses
-    const [livingExpenses, phaseLabel] = resolveAnnualLivingExpenses(
+    // 2. Widow's penalty context (activates strictly after spouse_death_age)
+    const wp = getWidowsPenaltyContext(age, taxCfg);
+    const yearTaxCfg: TaxConfiguration =
+      wp.effectiveFilingStatus === taxCfg.filing_status
+        ? taxCfg
+        : { ...taxCfg, filing_status: wp.effectiveFilingStatus };
+
+    // 3. Living expenses
+    const [baseLivingExpenses, phaseLabel] = resolveAnnualLivingExpenses(
       age,
       params.retirement_age,
       params.annual_living_expenses,
@@ -430,16 +470,28 @@ export function runDeterministicSimulation(
       activeState.cost_of_living_multiplier,
       spendingPhases
     );
+    const livingExpenses = baseLivingExpenses * wp.survivorExpenseMultiplier;
 
-    // 3. Fixed income streams
+    // 4. Fixed income streams (keep highest SS and apply pension survivor % in survivor years)
+    const survivorSsIdx = wp.isSurvivorYear
+      ? selectSurvivorSocialSecurityStreamIndex(effectiveStreams, age, inflationFactor)
+      : -1;
     let ssIncome = 0.0;
     let pensionIncome = 0.0;
-    for (const stream of effectiveStreams) {
+    for (let i = 0; i < effectiveStreams.length; i++) {
+      const stream = effectiveStreams[i];
       if (stream.type === 'social_security') {
+        if (survivorSsIdx !== -1 && i !== survivorSsIdx) {
+          continue;
+        }
         ssIncome += computeSocialSecurityBenefit(stream, age, inflationFactor);
       } else if (stream.type === 'pension' && age >= stream.start_age) {
         const yrs = age - stream.start_age;
-        pensionIncome += stream.monthly_benefit * 12.0 * Math.pow(1.0 + stream.cola_rate, yrs);
+        let annualPension = stream.monthly_benefit * 12.0 * Math.pow(1.0 + stream.cola_rate, yrs);
+        if (wp.isSurvivorYear) {
+          annualPension *= Math.min(1.0, Math.max(0.0, stream.survivor_benefit_pct ?? 0.5));
+        }
+        pensionIncome += annualPension;
       }
     }
 
@@ -506,7 +558,7 @@ export function runDeterministicSimulation(
           ssIncome,
           capGains,
           qcdApplied,
-          taxCfg,
+          yearTaxCfg,
           params.base_calendar_year,
           params.inflation_rate
         );
@@ -535,7 +587,7 @@ export function runDeterministicSimulation(
         let room = 0.0;
 
         if (eff.roth_fill_mode === 'std_deduction') {
-          const stdDed = computeStandardDeduction(calYear, age, params.inflation_rate, taxCfg);
+          const stdDed = computeStandardDeduction(calYear, age, params.inflation_rate, yearTaxCfg);
           room = Math.max(0.0, stdDed - (netBaseOrdinary + taxInfo.taxable_ss));
         } else if (eff.roth_fill_mode === 'bracket') {
           const ceiling = eff.roth_conversion_ceiling ?? 0.22;
@@ -546,7 +598,7 @@ export function runDeterministicSimulation(
               params.inflation_rate,
               netBaseOrdinary,
               taxInfo.taxable_ss,
-              taxCfg,
+              yearTaxCfg,
               ceiling
             );
           }
@@ -558,13 +610,13 @@ export function runDeterministicSimulation(
             params.inflation_rate,
             netBaseOrdinary,
             taxInfo.taxable_ss,
-            taxCfg,
+            yearTaxCfg,
             ceiling
           );
           const irmaaCliff =
             getIrmaaTier1Threshold(
               calYear,
-              taxCfg.filing_status,
+              yearTaxCfg.filing_status,
               params.inflation_rate,
               params.base_calendar_year
             ) - 500.0;
@@ -582,7 +634,7 @@ export function runDeterministicSimulation(
               ssIncome,
               capGains,
               qcdApplied,
-              taxCfg,
+              yearTaxCfg,
               params.base_calendar_year,
               params.inflation_rate
             );
@@ -612,7 +664,7 @@ export function runDeterministicSimulation(
               ssIncome,
               capGains,
               qcdApplied,
-              taxCfg,
+              yearTaxCfg,
               params.base_calendar_year,
               params.inflation_rate
             );
@@ -638,7 +690,7 @@ export function runDeterministicSimulation(
         ssIncome,
         0.0,
         qcdApplied,
-        taxCfg,
+        yearTaxCfg,
         params.base_calendar_year,
         params.inflation_rate
       );
@@ -691,6 +743,8 @@ export function runDeterministicSimulation(
       balances_by_treatment: Object.fromEntries(
         Object.entries(byTreatment).map(([k, v]) => [k, round2(v)])
       ),
+      filing_status: wp.effectiveFilingStatus,
+      is_survivor_year: wp.isSurvivorYear,
     });
   }
 

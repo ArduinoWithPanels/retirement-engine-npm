@@ -31,6 +31,45 @@ export function getIrmaaTier1Threshold(
   return baseThreshold * Math.pow(1.0 + inflationRate, elapsed);
 }
 
+export interface WidowsPenaltyContext {
+  isSurvivorYear: boolean;
+  effectiveFilingStatus: FilingStatus;
+  survivorExpenseMultiplier: number;
+}
+
+/**
+ * IRS rule: Married Filing Jointly remains available for the entire tax year of death.
+ * Widow's penalty adjustments (Single status, survivor cash flows, expense multiplier)
+ * activate in years strictly after spouse_death_age.
+ */
+export function getWidowsPenaltyContext(
+  age: number,
+  taxCfg: TaxConfiguration
+): WidowsPenaltyContext {
+  const active =
+    taxCfg.widows_penalty_enabled === true &&
+    taxCfg.filing_status === 'married_filing_jointly' &&
+    taxCfg.spouse_death_age !== null &&
+    taxCfg.spouse_death_age !== undefined &&
+    age > taxCfg.spouse_death_age;
+
+  if (!active) {
+    return {
+      isSurvivorYear: false,
+      effectiveFilingStatus: taxCfg.filing_status,
+      survivorExpenseMultiplier: 1.0,
+    };
+  }
+
+  return {
+    isSurvivorYear: true,
+    effectiveFilingStatus: taxCfg.switch_to_single_on_spouse_death ? 'single' : taxCfg.filing_status,
+    survivorExpenseMultiplier: Number.isFinite(taxCfg.survivor_expense_multiplier)
+      ? taxCfg.survivor_expense_multiplier
+      : 0.8,
+  };
+}
+
 export function getDefault2026Schedule(): TaxSchedule {
   return {
     regime_id: 'fed_2026_baseline',
@@ -221,7 +260,7 @@ export function calculateTaxableSocialSecurity(
   return Math.min(basePortion + excessPortion, 0.85 * grossSs);
 }
 
-function applyProgressiveBrackets(
+export function applyProgressiveBrackets(
   taxableAmount: number,
   brackets: TaxBracket[],
   indexFactor: number,

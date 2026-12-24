@@ -350,7 +350,7 @@
                 </div>
 
                 <!-- Pension fields -->
-                <div x-show="inc.type === 'pension'" class="grid grid-cols-3 gap-1.5">
+                <div x-show="inc.type === 'pension'" class="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                   <label class="space-y-0.5">
                     <span class="text-[10px] text-slate-500">Monthly ($)</span>
                     <input type="number" step="50" x-model.number="inc.monthly_benefit" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 text-slate-100" />
@@ -362,6 +362,10 @@
                   <label class="space-y-0.5">
                     <span class="text-[10px] text-slate-500">COLA (0.02)</span>
                     <input type="number" step="0.005" x-model.number="inc.cola_rate" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 text-slate-100" />
+                  </label>
+                  <label class="space-y-0.5" title="Fraction kept by surviving spouse after spouse death age (1.0 = 100%, 0.5 = 50%)">
+                    <span class="text-[10px] text-slate-500">Survivor (0–1)</span>
+                    <input type="number" step="0.1" min="0" max="1" x-model.number="inc.survivor_benefit_pct" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 text-slate-100" />
                   </label>
                 </div>
               </div>
@@ -399,6 +403,36 @@
               <span class="text-slate-400">Gain Ratio (0.5)</span>
               <input type="number" step="0.05" x-model.number="scenario.tax_config.taxable_account_gain_ratio" class="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1.5 text-slate-100" />
             </label>
+          </div>
+
+          <!-- Widow's Penalty Toggle -->
+          <div x-show="scenario.tax_config.filing_status === 'married_filing_jointly'" class="bg-slate-950 border border-slate-800 rounded-lg p-2.5 space-y-2 text-xs">
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-semibold text-rose-300">Widow's Penalty</span>
+              <label class="flex items-center gap-1.5 text-slate-300 cursor-pointer">
+                <input type="checkbox" x-model="scenario.tax_config.widows_penalty_enabled" class="accent-rose-500 rounded" />
+                <span>Enable</span>
+              </label>
+            </div>
+            <div x-show="scenario.tax_config.widows_penalty_enabled" class="space-y-2">
+              <div class="grid grid-cols-2 gap-2">
+                <label class="space-y-0.5">
+                  <span class="text-[10px] text-slate-400">Spouse Death Age</span>
+                  <input type="number" x-model.number="scenario.tax_config.spouse_death_age" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 text-slate-100" />
+                </label>
+                <label class="space-y-0.5">
+                  <span class="text-[10px] text-slate-400">Survivor Spend (x)</span>
+                  <input type="number" step="0.05" min="0.5" max="1.2" x-model.number="scenario.tax_config.survivor_expense_multiplier" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 text-slate-100" />
+                </label>
+              </div>
+              <label class="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+                <input type="checkbox" x-model="scenario.tax_config.switch_to_single_on_spouse_death" class="accent-rose-500 rounded" />
+                <span>Switch MFJ → Single the year after death</span>
+              </label>
+              <p class="text-[10px] text-slate-500 leading-snug">
+                Year of death stays MFJ. Starting age <span class="text-slate-300" x-text="(Number(scenario.tax_config.spouse_death_age) || 80) + 1"></span>: Single brackets, std. deduction &amp; IRMAA cliffs apply; keeps higher SS check and each pension's survivor %.
+              </p>
+            </div>
           </div>
 
           <div class="space-y-2 text-xs">
@@ -473,7 +507,10 @@
         <!-- Monte Carlo Tab -->
         <section x-show="activeTab === 'montecarlo'" class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <h2 class="text-sm font-semibold text-slate-200 uppercase tracking-wider">Monte Carlo Projection</h2>
+            <div class="flex flex-wrap items-center gap-2">
+              <h2 class="text-sm font-semibold text-slate-200 uppercase tracking-wider">Monte Carlo Projection</h2>
+              <span x-show="widowsPenaltyActiveLabel()" class="text-[11px] font-medium bg-rose-950/60 border border-rose-700/60 text-rose-200 px-2 py-0.5 rounded-lg" x-text="widowsPenaltyActiveLabel()"></span>
+            </div>
             <div class="flex items-center gap-3 text-xs">
               <label class="flex items-center gap-1 text-slate-400">
                 Trials
@@ -521,7 +558,10 @@
         <!-- Deterministic Tab -->
         <section x-show="activeTab === 'deterministic'" class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <h2 class="text-sm font-semibold text-slate-200 uppercase tracking-wider">Deterministic Account Balances</h2>
+            <div class="flex flex-wrap items-center gap-2">
+              <h2 class="text-sm font-semibold text-slate-200 uppercase tracking-wider">Deterministic Account Balances</h2>
+              <span x-show="widowsPenaltyActiveLabel()" class="text-[11px] font-medium bg-rose-950/60 border border-rose-700/60 text-rose-200 px-2 py-0.5 rounded-lg" x-text="widowsPenaltyActiveLabel()"></span>
+            </div>
             <div x-show="activeStrategyName()" class="flex items-center gap-2 text-xs bg-violet-950/60 border border-violet-700/60 text-violet-200 px-2.5 py-1 rounded-lg">
               <span>Active Strategy: <strong x-text="activeStrategyName()"></strong></span>
               <button type="button" @click="clearTaxStrategy()" class="text-violet-300 hover:text-white underline cursor-pointer ml-1">Reset</button>

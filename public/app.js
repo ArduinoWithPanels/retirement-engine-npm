@@ -114,6 +114,19 @@ function retirementApp() {
     stratCategoryFilter: "all",
     stratSortBy: "heir_wealth",
     stratChartMode: "tax_breakdown",
+    stratAppliedNotice: false,
+    stratIncludedIds: [
+      "baseline",
+      "deferred_first",
+      "pro_rata",
+      "std_deduction_fill",
+      "roth_12",
+      "roth_22",
+      "roth_24",
+      "irmaa_cap",
+      "qcd_offset",
+      "ss_delay_70_roth",
+    ],
     taxStrategiesResult: null,
     selectedStrategyId: null,
 
@@ -282,6 +295,60 @@ function retirementApp() {
       }
     },
 
+    availableStrategyOptions() {
+      const opts = [
+        { id: "baseline", label: "Baseline (Conv.)", category: "baseline" },
+        { id: "deferred_first", label: "Tax-Deferred First", category: "withdrawal_order" },
+        { id: "pro_rata", label: "Pro-Rata Blended", category: "withdrawal_order" },
+        { id: "std_deduction_fill", label: "Std. Deduction (0%)", category: "roth_conversion" },
+        { id: "roth_12", label: "Bracket Fill 12%", category: "roth_conversion" },
+        { id: "roth_22", label: "Bracket Fill 22%", category: "roth_conversion" },
+        { id: "roth_24", label: "Bracket Fill 24%", category: "roth_conversion" },
+        { id: "irmaa_cap", label: "IRMAA-Aware Roth", category: "advanced" },
+      ];
+      if ((Number(this.stratQcdAmount) || 0) > 0) {
+        opts.push({ id: "qcd_offset", label: "QCD RMD Offset", category: "advanced" });
+      }
+      if (this.stratIncludeSsDelay) {
+        opts.push({ id: "ss_delay_70_roth", label: "SS Delay 70 + 22%", category: "advanced" });
+      }
+      return opts;
+    },
+
+    isStrategyIncluded(id) {
+      return id === "baseline" || this.stratIncludedIds.includes(id);
+    },
+
+    toggleIncludedStrategy(id) {
+      if (id === "baseline") return;
+      if (this.stratIncludedIds.includes(id)) {
+        this.stratIncludedIds = this.stratIncludedIds.filter((x) => x !== id);
+      } else {
+        this.stratIncludedIds = [...this.stratIncludedIds, id];
+      }
+    },
+
+    syncSsDelaySelection() {
+      if (this.stratIncludeSsDelay) {
+        if (!this.stratIncludedIds.includes("ss_delay_70_roth")) {
+          this.stratIncludedIds = [...this.stratIncludedIds, "ss_delay_70_roth"];
+        }
+      } else {
+        this.stratIncludedIds = this.stratIncludedIds.filter((x) => x !== "ss_delay_70_roth");
+      }
+    },
+
+    setStrategyPreset(preset) {
+      const avail = this.availableStrategyOptions();
+      if (preset === "all") {
+        this.stratIncludedIds = avail.map((o) => o.id);
+      } else {
+        this.stratIncludedIds = avail
+          .filter((o) => o.id === "baseline" || o.category === preset)
+          .map((o) => o.id);
+      }
+    },
+
     async openTaxStrategiesTab() {
       this.activeTab = "tax_strategies";
       if (!this.taxStrategiesResult) {
@@ -300,6 +367,7 @@ function retirementApp() {
           rawEndAge === "" || rawEndAge === null || rawEndAge === undefined
             ? null
             : Number(rawEndAge);
+        const included = Array.from(new Set(["baseline", ...this.stratIncludedIds]));
         const res = await fetch(`${API_BASE}/optimize/tax-strategies`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -309,6 +377,7 @@ function retirementApp() {
             conversion_end_age: Number.isFinite(convEndAge) ? convEndAge : null,
             qcd_annual_amount: Math.max(0, Number(this.stratQcdAmount) || 0),
             include_ss_delay: Boolean(this.stratIncludeSsDelay),
+            strategy_ids: included,
           }),
         });
         if (!res.ok) {
@@ -344,10 +413,9 @@ function retirementApp() {
     },
 
     selectStrategy(id) {
+      if (!id) return;
       this.selectedStrategyId = id;
-      if (this.stratChartMode === "cumulative_tax" || this.stratChartMode === "rmd_profile") {
-        this.$nextTick(() => this.renderStrategyChart());
-      }
+      this.$nextTick(() => this.renderStrategyChart());
     },
 
     filteredStrategies() {
@@ -385,6 +453,13 @@ function retirementApp() {
       return this.scenario.strategy_options?.active_strategy_name || null;
     },
 
+    isStrategyActive(id) {
+      if (!id) return false;
+      const activeId = this.activeStrategyId();
+      if (!activeId) return id === "baseline";
+      return activeId === id;
+    },
+
     applyTaxStrategy(strat) {
       if (!strat) return;
       if (!this.scenario.strategy_options) this.scenario.strategy_options = {};
@@ -398,6 +473,7 @@ function retirementApp() {
           ? null
           : Number(rawEndAge);
 
+      this.selectedStrategyId = strat.id;
       this.scenario.strategy_options = {
         active_strategy_id: strat.id,
         active_strategy_name: strat.name,
@@ -408,12 +484,15 @@ function retirementApp() {
         qcd_annual_override: strat.id === "qcd_offset" ? strat.qcd_annual_applied : null,
         ss_claim_age_override: strat.ss_claim_age_override,
       };
-      this.activeTab = "deterministic";
+      this.stratAppliedNotice = true;
+      setTimeout(() => (this.stratAppliedNotice = false), 3500);
       this.runAllSimulations();
+      this.$nextTick(() => this.renderStrategyChart());
     },
 
     clearTaxStrategy() {
       this.scenario.strategy_options = {};
+      this.stratAppliedNotice = false;
       this.runAllSimulations();
     },
 
@@ -760,6 +839,22 @@ function retirementApp() {
         return "$" + v;
       };
 
+      const self = this;
+      const barBorderColors = strategies.map((s) =>
+        s.id === self.selectedStrategyId ? "#e9d5ff" : "transparent"
+      );
+      const barBorderWidths = strategies.map((s) =>
+        s.id === self.selectedStrategyId ? 2.5 : 0
+      );
+      const handleBarClick = (_evt, elements) => {
+        if (elements && elements.length > 0) {
+          const idx = elements[0].index;
+          if (strategies[idx]) {
+            self.selectStrategy(strategies[idx].id);
+          }
+        }
+      };
+
       if (this.stratChartMode === "tax_breakdown") {
         stratChartInstance = new Chart(ctx, {
           type: "bar",
@@ -770,22 +865,29 @@ function retirementApp() {
                 label: "Owner Federal Tax",
                 data: strategies.map((s) => s.lifetime_federal_taxes),
                 backgroundColor: "#f59e0b",
+                borderColor: barBorderColors,
+                borderWidth: barBorderWidths,
               },
               {
                 label: "Owner State Tax",
                 data: strategies.map((s) => s.lifetime_state_taxes),
                 backgroundColor: "#38bdf8",
+                borderColor: barBorderColors,
+                borderWidth: barBorderWidths,
               },
               {
                 label: "Est. Heir Tax",
                 data: strategies.map((s) => s.estimated_heir_taxes),
                 backgroundColor: "#f43f5e",
+                borderColor: barBorderColors,
+                borderWidth: barBorderWidths,
               },
             ],
           },
           options: {
             responsive: true,
             maintainAspectRatio: false,
+            onClick: handleBarClick,
             scales: {
               x: {
                 stacked: true,
@@ -821,12 +923,15 @@ function retirementApp() {
                     ? "#64748b"
                     : "#8b5cf6"
                 ),
+                borderColor: barBorderColors,
+                borderWidth: barBorderWidths,
               },
             ],
           },
           options: {
             responsive: true,
             maintainAspectRatio: false,
+            onClick: handleBarClick,
             scales: {
               x: {
                 ticks: { color: "#94a3b8", font: { size: 10 } },

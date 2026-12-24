@@ -201,9 +201,18 @@ export function evaluateTaxStrategies(req: TaxStrategiesRequest): TaxStrategiesR
     });
   }
 
+  const requestedIds =
+    Array.isArray(req.strategy_ids) && req.strategy_ids.length > 0
+      ? new Set(req.strategy_ids)
+      : null;
+
+  const evalDefinitions = requestedIds
+    ? definitions.filter((d) => d.id === 'baseline' || requestedIds.has(d.id))
+    : definitions;
+
   const results: TaxStrategyResult[] = [];
 
-  for (const def of definitions) {
+  for (const def of evalDefinitions) {
     const overrides: DeterministicStrategyOverrides = {
       withdrawal_order: def.withdrawal_order,
       roth_fill_mode: def.roth_fill_mode,
@@ -334,9 +343,14 @@ export function evaluateTaxStrategies(req: TaxStrategiesRequest): TaxStrategiesR
     );
   }
 
+  const visibleResults = requestedIds
+    ? results.filter((r) => requestedIds.has(r.id) || (requestedIds.size === 0 && r.id === 'baseline'))
+    : results;
+  const finalResults = visibleResults.length > 0 ? visibleResults : results;
+
   // Pick winners among non-shortfall strategies first (fallback to all if all shortfall)
-  const viable = results.filter((r) => r.success);
-  const pool = viable.length > 0 ? viable : results;
+  const viable = finalResults.filter((r) => r.success);
+  const pool = viable.length > 0 ? viable : finalResults;
 
   const bestHeirWealth = pool.reduce((best, r) =>
     r.terminal_after_tax_heir_wealth > best.terminal_after_tax_heir_wealth ? r : best
@@ -360,6 +374,6 @@ export function evaluateTaxStrategies(req: TaxStrategiesRequest): TaxStrategiesR
     rmd_start_age: rmdStartAge,
     conversion_end_age_used: convEndAge,
     heir_marginal_tax_rate: req.heir_marginal_tax_rate,
-    strategies: results,
+    strategies: finalResults,
   };
 }

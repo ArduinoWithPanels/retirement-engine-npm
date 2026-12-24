@@ -21,12 +21,13 @@ A Node.js, Express, and TypeScript retirement cash-flow, progressive tax/RMD, Mo
 - **Optimizers**
   - **Max Sustainable Spending:** Binary search over `annual_living_expenses` to meet a target confidence level for either `preserve_principal` or `avoid_ruin`.
   - **Roth Conversions:** Sweeps candidate bracket ceilings prior to RMD start age to maximize after-tax heir wealth under SECURE Act 10-year beneficiary rules.
-- **Tax Strategies Comparison** — Evaluates and compares 10 strategies across withdrawal order, Roth conversion bracket-filling, and advanced tactics:
-  - *Baseline:* Conventional Order
+- **Tax Strategies Comparison** — Selectively evaluate and compare up to 10 strategies (using individual checkboxes or **All / Sequencing / Roth Fill / Advanced** presets) across withdrawal order, Roth conversion bracket-filling, and advanced tactics:
+  - *Baseline:* Conventional Order (always computed as the comparison benchmark)
   - *Withdrawal Order:* Tax-Deferred First, Pro-Rata Blended
   - *Roth Conversion:* Fill Std. Deduction (0%), Bracket Fill 12% / 22% / 24%
   - *Advanced:* IRMAA-Aware Roth Fill, QCD Offset, and optional Delay SS to 70 + 22% Fill
-- **AI Prompt Export** — Builds a token-estimated, optionally anonymized CFP analysis prompt from exact simulation outputs across four focus modes (`general_audit`, `roth_conversion`, `ss_claiming`, `legacy_tax`).
+  - Click any row, winner KPI card, chart bar, or use the **Inspecting** dropdown to review details and ending tax mix; click **Apply** on any row (or inside the detail panel) to apply that strategy directly to the scenario without leaving the tab.
+- **AI Prompt Export** — Builds a token-estimated, optionally anonymized CFP analysis prompt from exact simulation outputs (including any active tax strategy) across four focus modes (`general_audit`, `roth_conversion`, `ss_claiming`, `legacy_tax`).
 
 ---
 
@@ -104,14 +105,14 @@ Docker Compose automatically reads values from a local `.env` file when present 
 
 1. Open http://localhost:3000. On load, the app fetches the starter scenario from `GET /api/v1/scenarios/template` and runs both deterministic and Monte Carlo projections.
 2. Adjust inputs in the left sidebar:
-   - **Core Assumptions:** Current age, retirement age, end age, base calendar year, annual living expenses, return rate, and inflation.
+   - **Core Assumptions:** Current age, retirement age, end age, base calendar year, annual living expenses (**post-tax / after-tax** in today's dollars), return rate, and inflation.
    - **Spending Phases:** Toggle **Enable** to activate Go-Go, Slow-Go, and No-Go age bands with multipliers, real drift rates, and annual healthcare buffers.
    - **Accounts:** Add/edit `taxable`, `tax_deferred`, or `tax_free` accounts, starting balances, annual contributions, and annual contribution growth rates.
    - **Income Streams:** Add Social Security streams (PIA, FRA, claim age) and pensions (monthly benefit, start age, COLA).
    - **Tax & State Schedules:** Set filing status, birth year, taxable gain ratio, and date-effective state tax / cost-of-living schedules.
 3. Click **Run Simulation** to refresh charts and summary metrics across the **Monte Carlo** and **Deterministic** tabs.
 4. Use the **Optimizers** tab to solve for maximum sustainable spending (and click **Apply to Scenario**) or sweep Roth conversion bracket ceilings.
-5. Use the **Tax Strategies** tab to compare withdrawal order, Roth conversion, IRMAA-aware, QCD, and Social Security delay strategies side by side.
+5. Use the **Tax Strategies** tab to choose which strategies to evaluate (checkboxes or preset buttons), compare them visually (tax breakdown, net heir wealth, cumulative taxes, annual RMDs), inspect any strategy via the table/dropdown/KPI cards/chart bars, and click **Apply** on any row to update your scenario (with a banner linking to **View Deterministic →** or **Reset to Baseline**).
 6. Click **AI Prompt** to generate a structured review prompt (toggle label anonymization, choose a focus area, or add a custom question) and copy it to your clipboard.
 7. Use **Export JSON** / **Import JSON** to save and reload scenarios locally.
 
@@ -145,10 +146,13 @@ curl http://localhost:3000/api/v1/health
 | `POST` | `/api/v1/simulate/montecarlo` | Stochastic portfolio percentile trajectory & success rates |
 | `POST` | `/api/v1/optimize/max-income` | Binary search for max sustainable annual living expenses |
 | `POST` | `/api/v1/optimize/roth-conversions` | Bracket-filling Roth conversion sweep for after-tax heir wealth |
-| `POST` | `/api/v1/optimize/tax-strategies` | Multi-strategy comparison across withdrawal, Roth, IRMAA, QCD, and SS delay |
+| `POST` | `/api/v1/optimize/tax-strategies` | Multi-strategy comparison across withdrawal, Roth, IRMAA, QCD, and SS delay (accepts optional `strategy_ids` array to evaluate a subset) |
 | `POST` | `/api/v1/export/ai-prompt` | Formatted CFP review prompt with estimated token count |
 
-> **Note:** When **Spending Phases** are enabled, `max-income` defaults to `scale_phase_overrides: true` so any phase with an explicit `annual_budget_override` scales proportionally with `annual_living_expenses`. Set `objective` to `preserve_principal` (default, ending balance ≥ retirement balance) or `avoid_ruin` (never hits `$0`).
+> **Notes:**
+> - `annual_living_expenses` is entered as **post-tax (after-tax)** spending in today's dollars; both deterministic and Monte Carlo engines calculate federal and state taxes separately on top of living expenses.
+> - When calling `POST /api/v1/optimize/tax-strategies` with a subset in `strategy_ids`, the `baseline` strategy is still computed internally so `net_heir_wealth_delta_vs_baseline` remains accurate.
+> - When **Spending Phases** are enabled, `max-income` defaults to `scale_phase_overrides: true` so any phase with an explicit `annual_budget_override` scales proportionally with `annual_living_expenses`. Set `objective` to `preserve_principal` (default, ending balance ≥ retirement balance) or `avoid_ruin` (never hits `$0`).
 
 ---
 

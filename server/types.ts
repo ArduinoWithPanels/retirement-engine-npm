@@ -328,6 +328,7 @@ export interface TaxStrategiesRequest {
   conversion_end_age: number | null;
   qcd_annual_amount: number;
   include_ss_delay: boolean;
+  strategy_ids?: string[];
 }
 
 export interface TaxStrategiesResponse {

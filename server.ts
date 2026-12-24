@@ -223,6 +223,9 @@ async function startServer() {
       const qcd_annual_amount = Math.max(0, Number(body.qcd_annual_amount ?? 10000));
       const include_ss_delay =
         body.include_ss_delay === undefined ? true : Boolean(body.include_ss_delay);
+      const strategy_ids = Array.isArray(body.strategy_ids)
+        ? body.strategy_ids.map(String).filter(Boolean)
+        : undefined;
 
       res.json(
         evaluateTaxStrategies({
@@ -231,6 +234,7 @@ async function startServer() {
           conversion_end_age,
           qcd_annual_amount,
           include_ss_delay,
+          strategy_ids,
         })
       );
     } catch (err: any) {

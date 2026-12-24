@@ -42,8 +42,8 @@ docker compose up --build
 ```
 
 Services started:
-- **Web UI & API:** http://localhost:3000
-- **Health Check:** http://localhost:3000/api/v1/health
+- **Web UI & API:** http://localhost:3030
+- **Health Check:** http://localhost:3030/api/v1/health
 
 To stop:
 
@@ -55,7 +55,7 @@ Or build and run directly with Docker:
 
 ```bash
 docker build -t retirement-modeler .
-docker run --rm -p 3000:3000 retirement-modeler
+docker run --rm -p 3030:3000 retirement-modeler
 ```
 
 ### Option 2: Run Locally Without Docker
@@ -91,8 +91,8 @@ See `.env.example`:
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
-| `PORT` | `3000` | Port the Express server listens on (`0.0.0.0`) |
-| `APP_URL` | `http://localhost:3000` (in Compose) | Hosted application URL |
+| `PORT` | `3000` (local) / `3030` (Compose host) | Host port for Docker Compose (`3030:3000`), or Express port when running locally |
+| `APP_URL` | `http://localhost:3030` (in Compose) | Hosted application URL |
 | `GEMINI_API_KEY` | *(empty)* | Optional API key placeholder from `.env.example` |
 
 Docker Compose automatically reads values from a local `.env` file when present and falls back to defaults otherwise.
@@ -179,7 +179,7 @@ curl http://localhost:3000/api/v1/health
 │   ├── index.css
 │   └── main.tsx
 ├── Dockerfile                   # Multi-stage Node 22 Alpine production image
-├── docker-compose.yml           # Single-service Compose configuration (port 3000)
+├── docker-compose.yml           # Single-service Compose configuration (host port 3030 -> 3000)
 ├── .dockerignore
 ├── .env.example
 ├── package.json
